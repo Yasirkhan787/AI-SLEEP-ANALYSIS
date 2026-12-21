@@ -1,4 +1,4 @@
-package com.yasirkhan.ai_sleep_analysis;
+package com.yasirkhan.sa;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;

@@ -1,4 +1,4 @@
-package com.yasirkhan.ai_sleep_analysis;
+package com.yasirkhan.sa;
 
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
