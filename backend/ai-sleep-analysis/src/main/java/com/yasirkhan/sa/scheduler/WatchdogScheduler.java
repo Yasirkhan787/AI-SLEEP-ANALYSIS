@@ -14,7 +14,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @Component
 public class WatchdogScheduler {
@@ -26,12 +28,14 @@ public class WatchdogScheduler {
     private final SessionTimingProperties timingProperties;
     private final SessionAnalysisDispatcher analysisDispatcher;
     private final Clock clock;
+    private final TransactionTemplate transactionTemplate;
 
     public WatchdogScheduler(
         DeviceRepository deviceRepository,
         SleepSessionRepository sessionRepository,
         SessionTimingProperties timingProperties,
         SessionAnalysisDispatcher analysisDispatcher,
+        PlatformTransactionManager transactionManager,
         Clock clock
     ) {
         this.deviceRepository = deviceRepository;
@@ -39,6 +43,7 @@ public class WatchdogScheduler {
         this.timingProperties = timingProperties;
         this.analysisDispatcher = analysisDispatcher;
         this.clock = clock;
+        this.transactionTemplate = new TransactionTemplate(transactionManager);
     }
 
     @Scheduled(fixedDelayString = "${app.scheduler.watchdog-delay-ms:15000}")
@@ -73,12 +78,19 @@ public class WatchdogScheduler {
     public int checkExpiredStopDrainWindows() {
         Instant now = clock.instant();
         Instant drainCutoff = now.minusSeconds(timingProperties.getStopDrainTimeoutSec());
-        List<SleepSession> ready = sessionRepository.findAnalyzingSessionsReadyForAnalysis(
-            SessionStatus.ANALYZING, drainCutoff
+        List<Long> readySessionIds = transactionTemplate.execute(status ->
+            sessionRepository.findAnalyzingSessionsReadyForAnalysis(
+                    SessionStatus.ANALYZING, drainCutoff
+                ).stream()
+                .map(SleepSession::getId)
+                .toList()
         );
+        if (readySessionIds == null) {
+            throw new IllegalStateException("Stop-drain query transaction returned no result.");
+        }
         int triggered = 0;
-        for (SleepSession session : ready) {
-            if (analysisDispatcher.scheduleOnceAfterCommit(session.getId())) {
+        for (Long sessionId : readySessionIds) {
+            if (analysisDispatcher.dispatchOnce(sessionId)) {
                 triggered++;
             }
         }

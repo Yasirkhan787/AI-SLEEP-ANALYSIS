@@ -34,6 +34,7 @@ import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import javax.sql.DataSource;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -87,11 +88,20 @@ class Step4SessionIotIntegrationTest {
     static class RecordingAnalysisHook implements SessionAnalysisHook {
         final List<Long> triggeredSessionIds = new CopyOnWriteArrayList<>();
         final AtomicBoolean sawActiveTransaction = new AtomicBoolean(false);
+        final AtomicBoolean sawBoundDataSource = new AtomicBoolean(false);
+        private final DataSource dataSource;
+
+        RecordingAnalysisHook(DataSource dataSource) {
+            this.dataSource = dataSource;
+        }
 
         @Override
         public void onDrainComplete(Long sessionId) {
             if (TransactionSynchronizationManager.isActualTransactionActive()) {
                 sawActiveTransaction.set(true);
+            }
+            if (TransactionSynchronizationManager.hasResource(dataSource)) {
+                sawBoundDataSource.set(true);
             }
             triggeredSessionIds.add(sessionId);
         }
@@ -99,6 +109,7 @@ class Step4SessionIotIntegrationTest {
         void clear() {
             triggeredSessionIds.clear();
             sawActiveTransaction.set(false);
+            sawBoundDataSource.set(false);
         }
     }
 
@@ -112,8 +123,8 @@ class Step4SessionIotIntegrationTest {
 
         @Bean
         @Primary
-        RecordingAnalysisHook recordingAnalysisHook() {
-            return new RecordingAnalysisHook();
+        RecordingAnalysisHook recordingAnalysisHook(DataSource dataSource) {
+            return new RecordingAnalysisHook(dataSource);
         }
     }
 
@@ -753,6 +764,7 @@ class Step4SessionIotIntegrationTest {
 
         assertThat(recordingHook.triggeredSessionIds).containsExactly(sessionId);
         assertThat(recordingHook.sawActiveTransaction).isFalse();
+        assertThat(recordingHook.sawBoundDataSource).isFalse();
     }
 
     @Test
@@ -795,6 +807,7 @@ class Step4SessionIotIntegrationTest {
         assertThat(watchdogScheduler.checkExpiredStopDrainWindows()).isZero();
         assertThat(recordingHook.triggeredSessionIds).containsExactly(timeoutSessionId);
         assertThat(recordingHook.sawActiveTransaction).isFalse();
+        assertThat(recordingHook.sawBoundDataSource).isFalse();
 
         // 3. Cancel from ANALYZING sets CANCELLED and queues STOP (acking keeps CANCELLED)
         mockMvc.perform(post("/api/v1/sessions/" + timeoutSessionId + "/cancel")

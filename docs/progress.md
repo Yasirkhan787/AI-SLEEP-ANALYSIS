@@ -133,3 +133,48 @@
 
 ### Next Step
 - **Build Step 4:** Sessions, IoT endpoints, merge, validation, ESP32 simulator script. Wait for user OK on Step 4 plan before editing code.
+
+---
+
+## Build Step 4 — Sessions, IoT endpoints, merge, validation, ESP32 simulator
+**Status:** Completed
+**Date:** 2026-12-21
+
+### Completed
+- Implemented session start, active/status/live-latest, stop, and cancel flows, including queued START/STOP commands and the 60-second stop-drain window.
+- Added device-key-authenticated IoT heartbeat, command polling, acknowledgement, wristband/hub telemetry, and batch backfill endpoints.
+- Added idempotent wristband/hub epoch merge, per-field telemetry validation and invalid-reading logging, recovery from missing telemetry, and session/device watchdogs.
+- Updated the acknowledgement and stop-drain watchdog dispatch paths to execute database work inside `TransactionTemplate` and invoke the analysis hook only after transaction completion/resource cleanup. Dispatch remains at most once per session. The focused integration test now checks both that no transaction is active and that no JDBC `DataSource` resource remains bound when the hook runs.
+- Added the dual-unit ESP32 simulator covering command acknowledgements, epoch upload, invalid readings, dropout backfill, retry idempotency, and stop.
+
+### Key Files Changed
+- `backend/ai-sleep-analysis/src/main/java/com/yasirkhan/sa/service/` (`SessionService`, `IotService`, `TelemetryValidationService`, `SessionAnalysisDispatcher`, and session-analysis hook)
+- `backend/ai-sleep-analysis/src/main/java/com/yasirkhan/sa/scheduler/WatchdogScheduler.java`
+- `backend/ai-sleep-analysis/src/main/java/com/yasirkhan/sa/controller/` (`SessionController`, `IotController`)
+- `backend/ai-sleep-analysis/src/main/java/com/yasirkhan/sa/security/` (`AuthenticatedDevice`, `DeviceApiKeyFilter`)
+- `backend/ai-sleep-analysis/src/main/java/com/yasirkhan/sa/dto/` (session, IoT, acknowledgement, and telemetry responses/requests)
+- `backend/ai-sleep-analysis/src/test/java/com/yasirkhan/sa/Step4SessionIotIntegrationTest.java`
+- `scripts/simulate_esp32.py`
+- `docs/progress.md`
+
+### Verification Output Summary
+- `.\mvnw.cmd -o test`, with `JAVA_HOME=C:\Program Files\Java\jdk-21.0.12.1` and `.env` loaded into the process environment, completed with **`BUILD SUCCESS`**:
+  - `AiSleepAnalysisApplicationTests`: 1 passed.
+  - `Step2RepositoryIntegrationTest`: 2 passed.
+  - `Step3AuthProfileDeviceIntegrationTest`: 5 passed.
+  - `Step4SessionIotIntegrationTest`: 6 passed, including dual-ack and timeout dispatch after transaction/resource cleanup.
+  - Total: **14 tests, 0 failures, 0 errors, 0 skipped**.
+- Ran `.\mvnw.cmd spring-boot:run` once online with Java 21 and `.env` loaded; Maven downloaded and cached the two previously missing Spring Boot plugin dependencies. The application started on port 8080.
+- `GET http://127.0.0.1:8080/api/v1/system/health` returned HTTP `200` with `{"status":"UP","database":"UP",...}`.
+- Ran `python .\scripts\simulate_esp32.py --base-url http://127.0.0.1:8080 --auto-register --epochs 10 --time-scale 300`:
+  - Output confirmed `epochs=10`, both START acknowledgements, and `invalidFieldCount=1` for the injected out-of-range wristband and hub readings.
+  - Hub dropout at epochs 3–5 was backfilled; duplicate batch retry remained idempotent (`epochCount=7` at backfill).
+  - Both STOP acknowledgements succeeded; final output was `status=ANALYZING epochCount=10 ... latestEpoch=9` followed by **`[sim] SUCCESS`**. `ANALYZING` is expected in Step 4 because actual ML analysis is deferred to Step 5.
+- Stopped Spring Boot using the temporary authenticated Actuator shutdown endpoint; logs showed graceful Tomcat, JPA, and Hikari shutdown. Verified TCP port `8080` is free afterward.
+
+### Known Issues / Blockers
+- None for Build Step 4. The local simulator's demo user, paired devices, and session remain in the development database.
+- Step 5 will replace the no-op session-analysis hook with ML processing and add analysis/report/history/alert/recommendation functionality. Do not modify `sleep-ml-service/` model logic.
+
+### Next Step
+- **Build Step 5:** ML client, analysis, reports, history, alerts, and recommendations. Wait for user OK on the Step 5 plan before editing code.

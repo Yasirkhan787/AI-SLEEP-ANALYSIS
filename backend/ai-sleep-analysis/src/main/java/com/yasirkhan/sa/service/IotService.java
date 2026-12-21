@@ -31,6 +31,8 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.JsonNode;
 
@@ -45,6 +47,7 @@ public class IotService {
     private final SessionAnalysisDispatcher analysisDispatcher;
     private final SessionTimingProperties timingProperties;
     private final Clock clock;
+    private final TransactionTemplate transactionTemplate;
 
     public IotService(
         DeviceRepository deviceRepository,
@@ -54,6 +57,7 @@ public class IotService {
         TelemetryValidationService validationService,
         SessionAnalysisDispatcher analysisDispatcher,
         SessionTimingProperties timingProperties,
+        PlatformTransactionManager transactionManager,
         Clock clock
     ) {
         this.deviceRepository = deviceRepository;
@@ -64,6 +68,7 @@ public class IotService {
         this.analysisDispatcher = analysisDispatcher;
         this.timingProperties = timingProperties;
         this.clock = clock;
+        this.transactionTemplate = new TransactionTemplate(transactionManager);
     }
 
     @Transactional
@@ -115,8 +120,24 @@ public class IotService {
         );
     }
 
-    @Transactional
     public DeviceAckResponse ackCommand(AuthenticatedDevice authDevice, String pathUid, DeviceAckRequest request) {
+        AckCommandResult result = transactionTemplate.execute(status ->
+            ackCommandInTransaction(authDevice, pathUid, request)
+        );
+        if (result == null) {
+            throw new IllegalStateException("Acknowledgement transaction returned no result.");
+        }
+        if (result.dispatchAnalysis()) {
+            analysisDispatcher.dispatchOnce(result.response().sessionId());
+        }
+        return result.response();
+    }
+
+    private AckCommandResult ackCommandInTransaction(
+        AuthenticatedDevice authDevice,
+        String pathUid,
+        DeviceAckRequest request
+    ) {
         verifyPathUid(authDevice, pathUid);
         Instant now = clock.instant();
 
@@ -138,6 +159,7 @@ public class IotService {
         device.setUpdatedAt(now);
         deviceRepository.saveAndFlush(device);
 
+        boolean dispatchAnalysis = false;
         if (request.command() == DeviceCommand.START) {
             if (session.getStatus() == SessionStatus.CREATED) {
                 session.setStatus(SessionStatus.MONITORING);
@@ -158,18 +180,23 @@ public class IotService {
             if (session.getStatus() == SessionStatus.ANALYZING
                 && session.getWristbandStopAckAt() != null
                 && session.getHubStopAckAt() != null) {
-                analysisDispatcher.scheduleOnceAfterCommit(session.getId());
+                dispatchAnalysis = true;
             }
         }
 
-        return new DeviceAckResponse(
-            device.getDeviceUid(),
-            request.command(),
-            session.getId(),
-            session.getStatus(),
-            now
+        return new AckCommandResult(
+            new DeviceAckResponse(
+                device.getDeviceUid(),
+                request.command(),
+                session.getId(),
+                session.getStatus(),
+                now
+            ),
+            dispatchAnalysis
         );
     }
+
+    private record AckCommandResult(DeviceAckResponse response, boolean dispatchAnalysis) {}
 
     @Transactional
     public TelemetryIngestResponse ingestWristband(AuthenticatedDevice authDevice, JsonNode payload) {
