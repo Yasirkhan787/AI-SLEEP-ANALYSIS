@@ -15,6 +15,8 @@ public interface SessionEpochRepository extends JpaRepository<SessionEpoch, Long
 
     List<SessionEpoch> findBySessionIdOrderByEpochIndexAsc(Long sessionId);
 
+    Optional<SessionEpoch> findFirstBySessionIdOrderByEpochIndexDesc(Long sessionId);
+
     long countBySessionId(Long sessionId);
 
     @Modifying(clearAutomatically = true, flushAutomatically = true)

@@ -6,6 +6,7 @@ import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.util.Base64;
 import java.util.HexFormat;
+import java.util.Locale;
 import org.springframework.stereotype.Component;
 
 @Component
@@ -30,5 +31,14 @@ public class TokenHashingService {
         } catch (NoSuchAlgorithmException ex) {
             throw new IllegalStateException("SHA-256 algorithm is unavailable in this JVM.", ex);
         }
+    }
+
+    public boolean constantTimeEqualsHex(String expectedHex, String actualHex) {
+        if (expectedHex == null || actualHex == null) {
+            return false;
+        }
+        byte[] expected = expectedHex.toLowerCase(Locale.ROOT).getBytes(StandardCharsets.UTF_8);
+        byte[] actual = actualHex.toLowerCase(Locale.ROOT).getBytes(StandardCharsets.UTF_8);
+        return MessageDigest.isEqual(expected, actual);
     }
 }

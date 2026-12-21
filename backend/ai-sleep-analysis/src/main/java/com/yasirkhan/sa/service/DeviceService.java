@@ -1,5 +1,6 @@
 package com.yasirkhan.sa.service;
 
+import com.yasirkhan.sa.config.SessionTimingProperties;
 import com.yasirkhan.sa.dto.DeviceReadinessResponse;
 import com.yasirkhan.sa.dto.DeviceResponse;
 import com.yasirkhan.sa.dto.PairDeviceRequest;
@@ -13,6 +14,7 @@ import com.yasirkhan.sa.exception.ResourceNotFoundException;
 import com.yasirkhan.sa.repository.DeviceRepository;
 import com.yasirkhan.sa.repository.UserRepository;
 import com.yasirkhan.sa.security.TokenHashingService;
+import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
 import org.springframework.stereotype.Service;
@@ -26,15 +28,21 @@ public class DeviceService {
     private final DeviceRepository deviceRepository;
     private final UserRepository userRepository;
     private final TokenHashingService tokenHashingService;
+    private final SessionTimingProperties timingProperties;
+    private final Clock clock;
 
     public DeviceService(
         DeviceRepository deviceRepository,
         UserRepository userRepository,
-        TokenHashingService tokenHashingService
+        TokenHashingService tokenHashingService,
+        SessionTimingProperties timingProperties,
+        Clock clock
     ) {
         this.deviceRepository = deviceRepository;
         this.userRepository = userRepository;
         this.tokenHashingService = tokenHashingService;
+        this.timingProperties = timingProperties;
+        this.clock = clock;
     }
 
     @Transactional
@@ -75,7 +83,7 @@ public class DeviceService {
 
     @Transactional(readOnly = true)
     public List<DeviceResponse> listDevices(Long userId) {
-        Instant now = Instant.now();
+        Instant now = clock.instant();
         return deviceRepository.findByUserId(userId).stream()
             .map(device -> toDeviceResponse(device, now))
             .toList();
@@ -83,8 +91,9 @@ public class DeviceService {
 
     @Transactional(readOnly = true)
     public DeviceReadinessResponse checkReadiness(Long userId) {
-        Instant now = Instant.now();
+        Instant now = clock.instant();
         List<Device> devices = deviceRepository.findByUserId(userId);
+        long thresholdSeconds = timingProperties.getDeviceOfflineThresholdSec();
 
         int pairedWristbands = 0;
         int pairedBedsideHubs = 0;
@@ -112,7 +121,7 @@ public class DeviceService {
             bedsideHubOnline,
             pairedWristbands,
             pairedBedsideHubs,
-            ONLINE_THRESHOLD_SECONDS,
+            thresholdSeconds,
             now
         );
     }
@@ -145,11 +154,11 @@ public class DeviceService {
         );
     }
 
-    private boolean isEffectivelyOnline(Device device, Instant now) {
+    public boolean isEffectivelyOnline(Device device, Instant now) {
         if (device.getStatus() != DeviceStatus.ONLINE || device.getLastSeenAt() == null) {
             return false;
         }
-        Instant cutoff = now.minusSeconds(ONLINE_THRESHOLD_SECONDS);
+        Instant cutoff = now.minusSeconds(timingProperties.getDeviceOfflineThresholdSec());
         return !device.getLastSeenAt().isBefore(cutoff);
     }
 

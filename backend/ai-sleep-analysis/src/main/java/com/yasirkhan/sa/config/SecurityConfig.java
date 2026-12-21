@@ -1,6 +1,7 @@
 package com.yasirkhan.sa.config;
 
 import com.yasirkhan.sa.exception.UnauthorizedException;
+import com.yasirkhan.sa.security.DeviceApiKeyFilter;
 import com.yasirkhan.sa.security.JwtAuthFilter;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.annotation.Bean;
@@ -21,13 +22,16 @@ import org.springframework.web.servlet.HandlerExceptionResolver;
 public class SecurityConfig {
 
     private final JwtAuthFilter jwtAuthFilter;
+    private final DeviceApiKeyFilter deviceApiKeyFilter;
     private final HandlerExceptionResolver exceptionResolver;
 
     public SecurityConfig(
         JwtAuthFilter jwtAuthFilter,
+        DeviceApiKeyFilter deviceApiKeyFilter,
         @Qualifier("handlerExceptionResolver") HandlerExceptionResolver exceptionResolver
     ) {
         this.jwtAuthFilter = jwtAuthFilter;
+        this.deviceApiKeyFilter = deviceApiKeyFilter;
         this.exceptionResolver = exceptionResolver;
     }
 
@@ -65,8 +69,10 @@ public class SecurityConfig {
                     "/swagger-ui.html",
                     "/v3/api-docs/**"
                 ).permitAll()
-                .anyRequest().authenticated()
+                .requestMatchers("/api/v1/iot/**").hasRole("DEVICE")
+                .anyRequest().hasRole("USER")
             )
+            .addFilterBefore(deviceApiKeyFilter, UsernamePasswordAuthenticationFilter.class)
             .addFilterBefore(jwtAuthFilter, UsernamePasswordAuthenticationFilter.class)
             .build();
     }
