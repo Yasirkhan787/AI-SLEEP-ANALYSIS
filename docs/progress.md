@@ -85,3 +85,51 @@
 - None. Note: `sleep-analysis-mysql` is running locally via Docker Compose. Spring Boot does not auto-load `.env`, so load `.env` variables into the shell before starting the app or running `.\mvnw.cmd test`.
 - Sandbox note: Localhost MySQL (`127.0.0.1:3306`) and Docker Engine required running outside the sandbox; offline Maven inside the sandbox needed `-Daether.syncContext.named.factory=noop` for file locks.
 - Post-Phase-2 reminder (deferred): `sleep-ml-service/` quirks remain documented in `docs/spec.md` §11.
+
+---
+
+## Build Step 3 — Auth, profile, device pairing, Swagger
+**Status:** Completed
+**Date:** 2026-12-21
+
+### Completed
+- Added env-driven JWT properties (`app.jwt.secret=${JWT_SECRET}` with no hardcoded default, `app.jwt.access-expiration-ms`, `app.jwt.refresh-expiration-ms`) to `application.properties`, generated a random 256-bit Base64 `JWT_SECRET` in local gitignored `.env` (without printing it), and blanked out the sample `JWT_SECRET` in `.env.example`.
+- Implemented stateless Spring Security (`SecurityConfig`, `JwtProperties`, `JwtService` with JJWT `0.13.0`, `JwtAuthFilter`, `AuthenticatedUser`, `TokenHashingService`) with `BCryptPasswordEncoder` and startup validation of the Base64 secret length (`>= 32` bytes).
+- Permitted only `/api/v1/auth/register`, `/api/v1/auth/login`, `/api/v1/auth/refresh`, `/api/v1/system/health`, `/swagger-ui/**`, `/swagger-ui.html`, and `/v3/api-docs/**`; required JWT for all other endpoints.
+- Added `GlobalExceptionHandler` and domain exceptions returning RFC 9457 Spring `ProblemDetail` responses for validation (`400`), malformed JSON (`400`), auth/token errors (`401` via `HandlerExceptionResolver`), forbidden (`403`), not-found/ownership (`404`), conflict (`409`), and unexpected errors (`500`).
+- Added `RefreshTokenRepository.revokeAllActiveByUserId` with `@Modifying(clearAutomatically = true, flushAutomatically = true)` to keep same-transaction persistence state consistent and preserve `revoked_at` audit history.
+- Implemented Auth & Profile endpoints (`/api/v1/auth/register`, `/login`, `/refresh` with SHA-256 hashing & token rotation, `/logout` with optional `@RequestBody(required = false)` revoking one token or all active tokens on empty body; `GET/PUT /api/v1/users/me`, `PUT /api/v1/users/me/password` revoking all active refresh tokens on change).
+- Implemented Device endpoints (`POST /api/v1/devices/pair` storing SHA-256 hash and returning plaintext key once, `GET /api/v1/devices` never exposing hash and computing effective online/offline status from the 45 s heartbeat window, `GET /api/v1/devices/readiness`, `DELETE /api/v1/devices/{id}` returning `404` for other users' devices).
+- Implemented `GET /api/v1/system/health` returning `200 UP` when DB ping succeeds (`503 DOWN` if DB fails); ML `/health` check deferred to Step 5.
+- Configured `OpenApiConfig` with global `bearerAuth` HTTP Bearer JWT scheme (public endpoints annotated with empty `@SecurityRequirements`).
+- Added `Step3AuthProfileDeviceIntegrationTest` covering auth/rotation/logout, profile/password change, device pair/list/readiness/delete, cross-user `404` isolation, missing/malformed/expired JWT `401`, `ProblemDetail` responses, `/api/v1/system/health`, `/v3/api-docs`, `/swagger-ui.html`, and `/swagger-ui/index.html`.
+
+### Key Files Changed
+- `.env.example` (blanked sample `JWT_SECRET=`; `.env` updated locally and gitignored)
+- `backend/ai-sleep-analysis/src/main/resources/application.properties`
+- `backend/ai-sleep-analysis/src/main/java/com/yasirkhan/sa/config/` (`JwtProperties`, `SecurityConfig`, `OpenApiConfig`)
+- `backend/ai-sleep-analysis/src/main/java/com/yasirkhan/sa/security/` (`AuthenticatedUser`, `TokenHashingService`, `JwtService`, `JwtAuthFilter`)
+- `backend/ai-sleep-analysis/src/main/java/com/yasirkhan/sa/exception/` (`BadRequestException`, `UnauthorizedException`, `ResourceNotFoundException`, `ConflictException`, `GlobalExceptionHandler`)
+- `backend/ai-sleep-analysis/src/main/java/com/yasirkhan/sa/repository/RefreshTokenRepository.java`
+- `backend/ai-sleep-analysis/src/main/java/com/yasirkhan/sa/dto/` (13 request/response records)
+- `backend/ai-sleep-analysis/src/main/java/com/yasirkhan/sa/service/` (`AuthService`, `UserService`, `DeviceService`)
+- `backend/ai-sleep-analysis/src/main/java/com/yasirkhan/sa/controller/` (`SystemController`, `AuthController`, `UserController`, `DeviceController`)
+- `backend/ai-sleep-analysis/src/test/java/com/yasirkhan/sa/Step3AuthProfileDeviceIntegrationTest.java` (new)
+- `docs/progress.md`
+
+### Verification Output Summary
+- `.\mvnw.cmd -o test` with `JAVA_HOME=C:\Program Files\Java\jdk-21.0.12.1` and `.env` loaded into process env (outside sandbox for MySQL `localhost:3306`) → **`BUILD SUCCESS`** (`46.404 s`):
+  - Compiled `57` main source files and `3` test source files cleanly on Java `21.0.12.1`.
+  - Flyway: `Successfully validated 1 migration` (`Schema sleep_analysis is up to date`) on MySQL `8.4.13`.
+  - `AiSleepAnalysisApplicationTests`: `1/1` passed (`10.70 s`).
+  - `Step2RepositoryIntegrationTest`: `2/2` passed (`0.635 s`).
+  - `Step3AuthProfileDeviceIntegrationTest`: `5/5` passed (`3.677 s`).
+  - Total: `Tests run: 8, Failures: 0, Errors: 0, Skipped: 0`.
+
+### Known Issues / Blockers
+- Minor harmless log notice: Spring Boot logs `Using generated security password` from `UserDetailsServiceAutoConfiguration` because no `UserDetailsService` bean is defined (auth is purely stateless JWT). Can be silenced later if desired.
+- Reminder: `GET /api/v1/system/health` currently checks the database only; ML `/health` integration is deferred to Step 5.
+- Step 4 will add device-key authentication (`X-Device-Uid` / `X-Device-Key`) for `/api/v1/iot/**`.
+
+### Next Step
+- **Build Step 4:** Sessions, IoT endpoints, merge, validation, ESP32 simulator script. Wait for user OK on Step 4 plan before editing code.
