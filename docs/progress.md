@@ -42,4 +42,46 @@
 - **Environment note:** Localhost HTTP calls to `127.0.0.1:8000` timed out inside the default sandbox and required running outside the sandbox.
 
 ### Next Step
-- **Build Step 2:** Refactor package `com.yasirkhan.ai_sleep_analysis` → `com.yasirkhan.sa`, Flyway migration, entities, and repositories (using `JAVA_HOME=C:\Program Files\Java\jdk-21.0.12.1` and `.\mvnw.cmd`). Wait for user OK on Step 2 plan before editing code.
+- **Build Step 3:** Auth, profile, device pairing, Swagger. Wait for user OK on Step 3 plan before editing code.
+
+---
+
+## Build Step 2 — Local MySQL 8.4, package refactor, Flyway schema, entities, repositories
+**Status:** Completed
+**Date:** 2026-12-21
+
+### Completed
+- Added `docker-compose.yml` (`mysql:8.4`, UTC `--default-time-zone=+00:00`, `127.0.0.1:3306:3306`, named volume `mysql_data`, healthcheck, required env vars with `${VAR:?...}` and no hardcoded defaults).
+- Added `.env.example` at repo root (including `JWT_SECRET=` placeholder for Step 3) and generated a gitignored local `.env` with random local passwords (values not committed or printed; verified ignored by `.gitignore:2:.env`).
+- Refactored backend package `com.yasirkhan.ai_sleep_analysis` → `com.yasirkhan.sa` and removed old empty package folders. Left `pom.xml` untouched.
+- Updated `application.properties` with env-driven datasource credentials (no default secrets/passwords), UTC JDBC & Hibernate settings, `spring.jpa.hibernate.ddl-auto=validate`, Flyway validation, Spring Boot 4 HTTP client timeouts (`spring.http.clients.connect-timeout=5s`, `spring.http.clients.read-timeout=60s` verified against `spring-boot-http-client-4.2.1.jar`), `app.ml.base-url`, `spring.mvc.problemdetails.enabled=true`, and Actuator health endpoint. Deferred `app.jwt.secret` to Step 3.
+- Created `V1__init.sql` with all 10 tables in UTC (`DATETIME(6)`), nullable sensor-derived and apnea fields, `sleep_metrics` truthfulness/coverage metadata (`spo2_data_available`, `spo2_coverage_pct`, `apnea_data_available`, `skin_temp_data_available`, `hub_data_available`, `expected_epochs`, `epochs_analyzed`, `has_epoch_gaps`, `data_quality_warnings`), nullable `epoch_predictions.apnea_probability`, `CHECK (epoch_index >= 0)`, and requested indexes (`idx_sessions_user_started`, `idx_alerts_user_read`, `idx_devices_user`, `idx_recs_user_session`).
+- Created 4 enums (`DeviceType`, `DeviceStatus`, `DeviceCommand`, `SessionStatus`), 10 JPA entities, and 10 repositories including `SessionEpochRepository.upsertWristbandEpoch` and `upsertHubEpoch` using MySQL 8.4 row-alias `INSERT ... AS new_row ... ON DUPLICATE KEY UPDATE` and `@Modifying(clearAutomatically = true, flushAutomatically = true)`.
+- Added `Step2RepositoryIntegrationTest` verifying unit merge + retry idempotency, null metric/apnea persistence, and JSON column round-trips (`raw_json` as `Map<String, Object>`, `data_quality_warnings` as `List<String>`) on Spring Boot 4.2.1 + Hibernate 7.4.18.
+
+### Key Files Changed
+- `docker-compose.yml` (new)
+- `.env.example` (new; `.env` generated locally and gitignored)
+- `backend/ai-sleep-analysis/src/main/resources/application.properties`
+- `backend/ai-sleep-analysis/src/main/resources/db/migration/V1__init.sql` (new)
+- `backend/ai-sleep-analysis/src/main/java/com/yasirkhan/sa/AiSleepAnalysisApplication.java` (moved from `com.yasirkhan.ai_sleep_analysis`)
+- `backend/ai-sleep-analysis/src/main/java/com/yasirkhan/sa/entity/` (4 enums + 10 entities, new)
+- `backend/ai-sleep-analysis/src/main/java/com/yasirkhan/sa/repository/` (10 repositories, new)
+- `backend/ai-sleep-analysis/src/test/java/com/yasirkhan/sa/AiSleepAnalysisApplicationTests.java` (moved)
+- `backend/ai-sleep-analysis/src/test/java/com/yasirkhan/sa/repository/Step2RepositoryIntegrationTest.java` (new)
+- `docs/progress.md`
+
+### Verification Output Summary
+- Port `3306` confirmed free; `docker compose config --quiet` passed; `docker compose up -d --wait` started `sleep-analysis-mysql` (`mysql:8.4`, healthy on `127.0.0.1:3306->3306/tcp`).
+- `.\mvnw.cmd -o test` with `JAVA_HOME=C:\Program Files\Java\jdk-21.0.12.1` and `.env` loaded into process env → **`BUILD SUCCESS`** (`23.610 s`):
+  - Flyway: `Successfully applied 1 migration to schema sleep_analysis, now at version v1 (execution time 00:00.590s)` on MySQL `8.4.13`.
+  - Hibernate ORM `7.4.18.Final`: `ddl-auto=validate` passed across all 10 entities & repositories.
+  - `AiSleepAnalysisApplicationTests`: `1/1` passed.
+  - `Step2RepositoryIntegrationTest`: `2/2` passed (`upsertMergesWristbandAndHubWithoutOverwritingOrDuplicating`, `jsonColumnsAndNullableMetricsRoundTripCleanly`).
+  - Total: `Tests run: 3, Failures: 0, Errors: 0, Skipped: 0`.
+- Verified `spring.http.clients.connect-timeout` and `spring.http.clients.read-timeout` exist in `spring-boot-http-client-4.2.1.jar` metadata.
+
+### Known Issues / Blockers
+- None. Note: `sleep-analysis-mysql` is running locally via Docker Compose. Spring Boot does not auto-load `.env`, so load `.env` variables into the shell before starting the app or running `.\mvnw.cmd test`.
+- Sandbox note: Localhost MySQL (`127.0.0.1:3306`) and Docker Engine required running outside the sandbox; offline Maven inside the sandbox needed `-Daether.syncContext.named.factory=noop` for file locks.
+- Post-Phase-2 reminder (deferred): `sleep-ml-service/` quirks remain documented in `docs/spec.md` §11.
