@@ -1,0 +1,49 @@
+{
+  "dataset": "DREAMT v2.2.0 (99 subjects, 79,537 epochs)",
+  "feature_cols": [
+    "hr_rel",
+    "hr_std",
+    "hr_range",
+    "act_rel",
+    "activity_std",
+    "activity_max",
+    "temp_rel",
+    "skin_temp_std",
+    "temp_from_start",
+    "hr_mean_5",
+    "hr_std_5",
+    "act_sum_5",
+    "act_max_5",
+    "still_pct_5",
+    "temp_mean_5",
+    "hr_mean_21",
+    "hr_std_21",
+    "act_sum_21",
+    "act_max_21",
+    "still_pct_21",
+    "temp_mean_21",
+    "hr_mean_61",
+    "hr_std_61",
+    "act_sum_61",
+    "act_max_61",
+    "still_pct_61",
+    "temp_mean_61",
+    "hr_slope_10",
+    "temp_slope_10",
+    "night_progress",
+    "minutes_elapsed"
+  ],
+  "smooth_window": 7,
+  "stage_labels": {
+    "0": "Wake",
+    "1": "Light",
+    "2": "Deep",
+    "3": "REM"
+  },
+  "cv_metrics": {
+    "binary_accuracy": 0.8125,
+    "binary_macro_f1": 0.714,
+    "stage4_accuracy": 0.658,
+    "stage4_weighted_f1": 0.63
+  }
+}

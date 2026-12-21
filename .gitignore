@@ -1,0 +1,26 @@
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Python
+venv/
+.venv/
+__pycache__/
+*.py[cod]
+
+# Java / Maven
+target/
+
+# Node (for the frontend later)
+node_modules/
+
+# Logs, editor and OS files
+*.log
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Private documents (client agreement has phone numbers)
+*.pdf
