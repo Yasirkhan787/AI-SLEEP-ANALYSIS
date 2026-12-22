@@ -238,3 +238,62 @@
 
 ### Next Step
 - **Build Step 6:** Full test and README. Wait for user OK on the Step 6 plan before editing code.
+
+---
+
+## Build Step 6 — Full test and README
+**Status:** Completed
+**Date:** 2026-12-22
+
+### Completed
+- Completed the final read-only audit before documentation changes:
+  - Confirmed `MlServiceClient` still uses `SimpleClientHttpRequestFactory` (HTTP/1.1) with explicit `spring.http.clients.*` timeouts for `/predict` (`5s` connect / `60s` read) and `2s` timeouts for `/health`.
+  - Confirmed `GET /api/v1/sessions/active` has the `204` OpenAPI annotation and verified it in the generated `/v3/api-docs` JSON at runtime.
+  - Checked tracked files for private keys, provider tokens, JWT-like values, `.env`, `.ino` sketches, Arduino/ESP32 firmware, Wi-Fi settings, and Blynk credentials. No local `.ino` sketch, real Wi-Fi/Blynk/device keys, `.env` file, or other real secrets are tracked; the only tracked hardware-related file is `scripts/simulate_esp32.py`.
+  - Confirmed the simulator's `SimPass123!` password is a local demo-only credential for a throwaway auto-registered user and documented that warning.
+- Sanitized `.env.example`: replaced the weak `userpassword`, `rootpassword`, and `dbpassword` values with explicit `change_me_*` placeholders, updated the header comment, and kept `JWT_SECRET=` blank for the user to generate.
+- Added root `README.md` covering architecture, prerequisites, env setup (including the requirement to fill real local values before `docker compose up`), Docker/ML/backend startup, health checks, Swagger/OpenAPI URLs, simulator usage, the full implemented API table, testing, runtime truthfulness/ML notes, hardware integration notes with `ipconfig` PC LAN IP guidance for a real ESP32-C3, clean shutdown commands, and a destructive warning before `docker compose down -v`.
+- Kept `sleep-ml-service/` and `backend/ai-sleep-analysis/src/main/resources/application.properties` untouched.
+- Ran the full Maven test suite and clean-session live verification, then updated this progress log.
+
+### Key Files Changed
+- `README.md` (new)
+- `.env.example`
+- `docs/progress.md`
+- No application code, `application.properties`, or `sleep-ml-service/` files were changed.
+
+### Verification Output Summary
+- **Secret/hardware audit:**
+  - `git ls-files '*.ino' '*.pem' '*.key' '*.p12' '*.pfx' '*.jks' '*.keystore' '*.env' '.env'` returned no tracked files; `git ls-files --error-unmatch .env` confirmed `.env` is not tracked.
+  - Private-key/provider-token/JWT-like grep pattern matched nothing in tracked files; ESP32/Arduino/Wi-Fi/Blynk credential pattern matched nothing.
+  - Tracked hardware candidate list contained only `scripts/simulate_esp32.py`. `.env.example` had the three weak placeholder values above, which were replaced; `JWT_SECRET` remains blank.
+- **Maven tests:** loaded `.env` into the process environment with `JAVA_HOME=C:\Program Files\Java\jdk-21.0.12.1` and ran `.\mvnw.cmd -o test` → **`BUILD SUCCESS`** (`54.957 s`):
+  - `AiSleepAnalysisApplicationTests`: 1 passed.
+  - `Step2RepositoryIntegrationTest`: 2 passed.
+  - `Step3AuthProfileDeviceIntegrationTest`: 5 passed.
+  - `Step4SessionIotIntegrationTest`: 6 passed.
+  - `Step5MlAnalysisIntegrationTest`: 9 passed.
+  - Total: **23 tests, 0 failures, 0 errors, 0 skipped**.
+- **Live verification** (ML on `127.0.0.1:8000`, backend on `127.0.0.1:8080`, `.env` loaded with loopback DB/ML hosts):
+  - `GET http://127.0.0.1:8080/api/v1/system/health` → HTTP `200` `{"status":"UP","database":"UP","ml":"UP",...}`.
+  - `GET /swagger-ui/index.html` → HTTP `200` (`text/html`); `GET /v3/api-docs` → HTTP `200` (`application/json`).
+  - Generated OpenAPI `GET /api/v1/sessions/active` responses = `['200', '204']`; `204` description = `"No active sleep session"`.
+  - New simulator session **`201`** (`sim-d304ab094f@example.com`, 60 epochs) completed with `[sim] SUCCESS`; initial analysis reached `status=COMPLETED`, `epochCount=60`, `errorMessage=null`.
+  - Reanalysis `POST /api/v1/sessions/201/reanalyze` → HTTP `202` `status=ANALYZING`, then reached `status=COMPLETED` with replaced derived rows:
+    - `sleep_metrics`: count `1 → 1`; IDs `[88] → [89]`.
+    - `epoch_predictions`: count `59 → 59`; IDs `310..368 → 369..427` (no overlap; `59` distinct epoch indexes).
+    - `disorder_alerts`: count `1 → 1`; IDs `[87] → [88]`.
+    - `recommendations`: count `3 → 3`; IDs `[99,100,101] → [102,103,104]`.
+    - For all four tables: equal row counts, no old IDs remaining, no duplicate IDs; row counts were not skipped or duplicated.
+  - Stopped ML (uvicorn graceful shutdown) → `/api/v1/system/health` HTTP `200` `{"status":"DEGRADED","database":"UP","ml":"DOWN",...}`; restarted ML → HTTP `200` `UP` with both dependencies `UP`.
+  - Clean shutdown: `POST /actuator/shutdown` → HTTP `200` `{"message":"Shutting down, bye..."}`; Maven process exited with code `0`; backend logs showed Tomcat graceful shutdown and Hikari pool shutdown; ML logged `Application shutdown complete`.
+  - Final listener check on ports `8000` and `8080` returned `[]` (no listeners). DB session rows went from `8` pre-existing (`maxSessionId=137`) to `9` (`maxSessionId=201`); only new simulator session `201` was added, and existing rows were preserved.
+
+### Known Issues / Blockers
+- None for Build Step 6. Phase 2 backend build steps 1–6 are complete.
+- The ML client must remain on HTTP/1.1 unless the uvicorn/FastAPI h2c `422` behavior is re-verified; `README.md` documents this constraint.
+- The new simulator session `201`, its demo user/devices, and derived rows remain in the development database alongside prior local demo/test rows. No destructive MySQL reset was run.
+- `SimPass123!` in `scripts/simulate_esp32.py` is a local simulator-only demo credential and is documented as such in `README.md`; hardware `.ino` sketches and real Wi-Fi/Blynk/device keys remain untracked.
+
+### Next Step
+- No further Phase 2 backend build step remains in `docs/spec.md` §9. Wait for user direction before any post-Phase-2 work (frontend/mobile, hosting, or deferred ML quirks).
