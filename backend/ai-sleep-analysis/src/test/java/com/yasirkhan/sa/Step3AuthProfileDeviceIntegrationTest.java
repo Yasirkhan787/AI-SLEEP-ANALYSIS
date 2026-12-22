@@ -469,11 +469,16 @@ class Step3AuthProfileDeviceIntegrationTest {
 
     @Test
     void publicHealthAndSwaggerOpenApiEndpointsAreAccessibleWithoutJwt() throws Exception {
-        mockMvc.perform(get("/api/v1/system/health"))
+        MvcResult healthResult = mockMvc.perform(get("/api/v1/system/health"))
             .andExpect(status().isOk())
-            .andExpect(jsonPath("$.status").value("UP"))
             .andExpect(jsonPath("$.database").value("UP"))
-            .andExpect(jsonPath("$.timestamp").isString());
+            .andExpect(jsonPath("$.ml").isString())
+            .andExpect(jsonPath("$.timestamp").isString())
+            .andReturn();
+        JsonNode health = objectMapper.readTree(healthResult.getResponse().getContentAsString());
+        String mlStatus = health.get("ml").asString();
+        assertThat(mlStatus).isIn("UP", "DOWN");
+        assertThat(health.get("status").asString()).isEqualTo("UP".equals(mlStatus) ? "UP" : "DEGRADED");
 
         mockMvc.perform(get("/v3/api-docs"))
             .andExpect(status().isOk())

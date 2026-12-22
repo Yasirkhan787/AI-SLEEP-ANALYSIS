@@ -178,3 +178,63 @@
 
 ### Next Step
 - **Build Step 5:** ML client, analysis, reports, history, alerts, and recommendations. Wait for user OK on the Step 5 plan before editing code.
+
+---
+
+## Build Step 5 — ML client, analysis, reports, history, alerts, recommendations
+**Status:** Completed
+**Date:** 2026-12-22
+
+### Completed
+- Added `MlServiceClient` (ML `/health` with a short 2 s timeout; `/predict` with configured `spring.http.clients.*` timeouts), ML DTOs, `AnalysisAsyncConfig`, `MlSessionAnalysisHook`, and `SleepAnalysisRunner`; removed `NoOpSessionAnalysisHook` and updated `SessionAnalysisHook`/`SessionAnalysisDispatcher`.
+- Forced HTTP/1.1 for ML calls with `SimpleClientHttpRequestFactory`. The Spring Boot 4 default JDK HTTP client sent `Upgrade: h2c` / `HTTP2-Settings` headers that uvicorn/FastAPI rejected with HTTP `422`; after forcing HTTP/1.1, the real ML service returned HTTP `200`. Added a Step 5 regression assertion that `/predict` requests contain no `upgrade` or `http2-settings` headers.
+- Implemented asynchronous session analysis with transactional replacement of derived rows (`sleep_metrics`, `epoch_predictions`, `disorder_alerts`, `recommendations`), status transitions, `INSUFFICIENT_DATA` metadata-only reports, and `ANALYSIS_FAILED` handling. Save transactions re-check `ANALYZING` so cancelled sessions are not overwritten.
+- Applied §11 Option A serialization: omit `spo2Mean`/`skinTemp` only when zero sent epochs have a real non-null value; otherwise send explicit `null` for missing epochs. Skips ML calls when fewer than 2 eligible epochs (`hrMean` and `activityMean` non-null) exist. Raw HR/SpO2 stats are computed only from real values; `skinTempDataAvailable=false` avoids persisting FastAPI fallback `33.5`.
+- Implemented `< 50%` SpO2 apnea suppression, `expected_epochs`/`has_epoch_gaps` computation, gap/apnea warning text, and `apnea_data_available` truthfulness flags.
+- Implemented report APIs (`GET /api/v1/reports/latest`, `/sessions/{id}`, `/sessions/{id}/hypnogram`), history APIs (`GET /api/v1/history/sessions`, `/summary`), alerts (`GET /api/v1/alerts`, `PATCH /api/v1/alerts/{id}/read`), recommendations (`GET /api/v1/recommendations`), and `POST /api/v1/sessions/{id}/reanalyze` (`202`; `409` for active/cancelled states).
+- Report API suppresses `apneaAnalysis` when `apneaDataAvailable != true` OR `hasEpochGaps == true`; stage maps always contain `Wake`/`Light`/`Deep`/`REM`; warnings default to an empty list. For gap sessions with coverage `>= 50%`, DB apnea metadata, epoch apnea probabilities, and apnea alerts are still persisted per §11, while report text/API omit the apnea result and include the gap warning.
+- Updated `/api/v1/system/health` to report `UP` (DB + ML up), `DEGRADED` (DB up + ML down), or `503 DOWN` (DB down).
+- Updated `Step3AuthProfileDeviceIntegrationTest` health expectations and added `Step5MlAnalysisIntegrationTest` with 9 integration tests using a local JDK `HttpServer` ML stub.
+
+### Key Files Changed
+- `backend/ai-sleep-analysis/src/main/java/com/yasirkhan/sa/client/` (`MlServiceClient.java`, `MlServiceException.java`) (new)
+- `backend/ai-sleep-analysis/src/main/java/com/yasirkhan/sa/dto/ml/` (new ML request/response DTOs)
+- `backend/ai-sleep-analysis/src/main/java/com/yasirkhan/sa/config/AnalysisAsyncConfig.java` (new)
+- `backend/ai-sleep-analysis/src/main/java/com/yasirkhan/sa/service/` (`SleepAnalysisRunner.java`, `MlSessionAnalysisHook.java`, `ReportService.java`, `HistoryService.java`, `AlertService.java`, `RecommendationService.java` new; `SessionService.java`, `SessionAnalysisDispatcher.java`, `SessionAnalysisHook.java` updated; `NoOpSessionAnalysisHook.java` deleted)
+- `backend/ai-sleep-analysis/src/main/java/com/yasirkhan/sa/controller/` (`ReportController.java`, `HistoryController.java`, `AlertController.java`, `RecommendationController.java` new; `SessionController.java`, `SystemController.java` updated)
+- `backend/ai-sleep-analysis/src/main/java/com/yasirkhan/sa/dto/` (report, history, alert, recommendation response records, new)
+- `backend/ai-sleep-analysis/src/main/java/com/yasirkhan/sa/repository/` (`SleepSessionRepository.java`, `SleepMetricsRepository.java`, `EpochPredictionRepository.java`, `DisorderAlertRepository.java`, `RecommendationRepository.java` updated)
+- `backend/ai-sleep-analysis/src/test/java/com/yasirkhan/sa/Step5MlAnalysisIntegrationTest.java` (new)
+- `backend/ai-sleep-analysis/src/test/java/com/yasirkhan/sa/Step3AuthProfileDeviceIntegrationTest.java`
+- `docs/progress.md`
+- No changes were made under `sleep-ml-service/`.
+
+### Verification Output Summary
+- `.\mvnw.cmd -o clean test` with Java 21 and `.env` loaded into the process environment → **`BUILD SUCCESS`** (`03:52 min`):
+  - Compiled `110` main source files and `5` test source files.
+  - `AiSleepAnalysisApplicationTests`: 1 passed.
+  - `Step2RepositoryIntegrationTest`: 2 passed.
+  - `Step3AuthProfileDeviceIntegrationTest`: 5 passed.
+  - `Step4SessionIotIntegrationTest`: 6 passed.
+  - `Step5MlAnalysisIntegrationTest`: 9 passed.
+  - Total: **23 tests, 0 failures, 0 errors, 0 skipped**.
+- Live smoke test with local ML service on `127.0.0.1:8000` and Spring Boot on `127.0.0.1:8080`:
+  - ML `/health` → HTTP `200` (`status: ok`); backend `/api/v1/system/health` → HTTP `200` (`status: UP`, `database: UP`, `ml: UP`).
+  - `scripts/simulate_esp32.py --base-url http://127.0.0.1:8080 --auto-register --epochs 60 --time-scale 0` → **`[sim] SUCCESS`**:
+    - 60 epochs uploaded; epoch 1 injected invalid wristband and hub readings; hub dropout epochs 3–5 buffered and backfilled with idempotent duplicate retry (`epochCount=7` at backfill); STOP returned `202`, both units acknowledged, final simulator status `ANALYZING` before background analysis completed.
+  - Background analysis completed session `137` with `status=COMPLETED`, `epochCount=60`, `errorMessage=null`:
+    - Report: `sleepScore=20.0`, `qualityLabel=Poor`, `avgHeartRate=62.3`, `avgSpo2=97.2`, `apneaDataAvailable=true`, `spo2CoveragePct=100.0`, `expectedEpochs=60`, `epochsAnalyzed=59`, `hasEpochGaps=true`, `apneaAnalysis` omitted from API, warning included: `"Epoch gaps detected: 59 usable epochs analyzed across an expected 60-epoch span. Results may be inaccurate; apnea results are omitted from report text and the report API."`; disclaimer present.
+    - `patternSummary` included the gap/inaccuracy warning.
+    - Hypnogram: HTTP `200`, `epochCount=60`, first/last epochs had stage `Wake`, confidence, and apnea probabilities.
+    - Alerts: 1 `RESTLESS_SLEEP` / `HIGH` alert; `PATCH /api/v1/alerts/53/read` returned `isRead=true`.
+    - Recommendations: 3 entries (`Sleep`, `Lifestyle`, `Health Awareness`); history returned session `137`; week summary returned `sessionCount=1`; `/reports/latest` matched session `137`.
+  - Stopped both processes; confirmed no listeners on ports `8000` or `8080`.
+
+### Known Issues / Blockers
+- None blocking Step 5. The ML client must remain on HTTP/1.1 (`SimpleClientHttpRequestFactory`) unless the uvicorn/FastAPI h2c `422` behavior is re-verified; the regression test guards against reintroducing upgrade headers.
+- Step 1's all-null `spo2Mean`/`skinTemp` ML crash is resolved on the backend via §11 Option A; the underlying ML `object`-dtype quirk remains untouched and deferred post-Phase-2.
+- The live simulator's injected invalid epoch 1 creates a one-epoch gap (`59/60` analyzed), so the live report intentionally omits `apneaAnalysis` and adds the gap warning even though `apneaDataAvailable=true`; this matches §11 and is covered by Step 5 tests.
+- Live smoke/debug runs left simulator-created demo users, devices, sessions, alerts, and recommendations in the development database.
+
+### Next Step
+- **Build Step 6:** Full test and README. Wait for user OK on the Step 6 plan before editing code.

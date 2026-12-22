@@ -28,7 +28,9 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @Service
 public class SessionService {
@@ -51,8 +53,10 @@ public class SessionService {
     private final DeviceRepository deviceRepository;
     private final UserRepository userRepository;
     private final DeviceService deviceService;
+    private final SessionAnalysisDispatcher analysisDispatcher;
     private final SessionTimingProperties timingProperties;
     private final Clock clock;
+    private final TransactionTemplate transactionTemplate;
 
     public SessionService(
         SleepSessionRepository sessionRepository,
@@ -60,7 +64,9 @@ public class SessionService {
         DeviceRepository deviceRepository,
         UserRepository userRepository,
         DeviceService deviceService,
+        SessionAnalysisDispatcher analysisDispatcher,
         SessionTimingProperties timingProperties,
+        PlatformTransactionManager transactionManager,
         Clock clock
     ) {
         this.sessionRepository = sessionRepository;
@@ -68,8 +74,10 @@ public class SessionService {
         this.deviceRepository = deviceRepository;
         this.userRepository = userRepository;
         this.deviceService = deviceService;
+        this.analysisDispatcher = analysisDispatcher;
         this.timingProperties = timingProperties;
         this.clock = clock;
+        this.transactionTemplate = new TransactionTemplate(transactionManager);
     }
 
     @Transactional
@@ -231,6 +239,31 @@ public class SessionService {
         }
 
         return toSessionResponse(saved);
+    }
+
+    public SessionResponse reanalyzeSession(Long userId, Long sessionId) {
+        SessionResponse response = transactionTemplate.execute(status -> {
+            Instant now = clock.instant();
+            SleepSession session = findOwnedSession(userId, sessionId);
+            SessionStatus currentStatus = session.getStatus();
+            if (currentStatus == SessionStatus.CANCELLED || ACTIVE_STATUSES.contains(currentStatus)) {
+                throw new ConflictException(
+                    "Session cannot be reanalyzed from status " + currentStatus + "."
+                );
+            }
+
+            analysisDispatcher.reset(sessionId);
+            session.setStatus(SessionStatus.ANALYZING);
+            session.setErrorMessage(null);
+            session.setUpdatedAt(now);
+            SleepSession saved = sessionRepository.saveAndFlush(session);
+            return toSessionResponse(saved);
+        });
+        if (response == null) {
+            throw new IllegalStateException("Reanalyze transaction returned no result.");
+        }
+        analysisDispatcher.dispatchOnce(sessionId);
+        return response;
     }
 
     private void queueStopForSessionDevices(Long userId, SleepSession session, Instant now) {

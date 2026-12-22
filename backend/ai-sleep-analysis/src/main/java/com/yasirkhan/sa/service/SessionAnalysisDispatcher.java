@@ -6,7 +6,8 @@ import org.springframework.stereotype.Service;
 
 /**
  * Guarantees {@link SessionAnalysisHook#onDrainComplete(Long)} fires at most once
- * per {@code ANALYZING} session.
+ * per analysis request. Callers invoke it only after any surrounding database
+ * transaction has completed and its resources are released.
  */
 @Service
 public class SessionAnalysisDispatcher {
@@ -22,8 +23,13 @@ public class SessionAnalysisDispatcher {
         if (!triggeredSessionIds.add(sessionId)) {
             return false;
         }
-        analysisHook.onDrainComplete(sessionId);
-        return true;
+        try {
+            analysisHook.onDrainComplete(sessionId);
+            return true;
+        } catch (RuntimeException ex) {
+            triggeredSessionIds.remove(sessionId);
+            throw ex;
+        }
     }
 
     public boolean wasTriggered(Long sessionId) {

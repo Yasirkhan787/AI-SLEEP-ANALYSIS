@@ -6,6 +6,7 @@ import com.yasirkhan.sa.dto.SessionStatusResponse;
 import com.yasirkhan.sa.security.AuthenticatedUser;
 import com.yasirkhan.sa.service.SessionService;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -35,6 +36,8 @@ public class SessionController {
 
     @GetMapping("/active")
     @Operation(summary = "Get the current user's active sleep session, or 204 if none")
+    @ApiResponse(responseCode = "200", description = "Active sleep session returned")
+    @ApiResponse(responseCode = "204", description = "No active sleep session")
     public ResponseEntity<SessionResponse> getActiveSession(@AuthenticationPrincipal AuthenticatedUser currentUser) {
         return sessionService.getActiveSession(currentUser.id())
             .map(ResponseEntity::ok)
@@ -75,5 +78,18 @@ public class SessionController {
         @PathVariable Long id
     ) {
         return ResponseEntity.ok(sessionService.cancelSession(currentUser.id(), id));
+    }
+
+    @PostMapping("/{id}/reanalyze")
+    @Operation(summary = "Queue a new ML analysis for a completed, insufficient-data, or failed session")
+    @ApiResponse(responseCode = "202", description = "Reanalysis queued")
+    @ApiResponse(responseCode = "404", description = "Session not found")
+    @ApiResponse(responseCode = "409", description = "Session is active, analyzing, or cancelled")
+    public ResponseEntity<SessionResponse> reanalyzeSession(
+        @AuthenticationPrincipal AuthenticatedUser currentUser,
+        @PathVariable Long id
+    ) {
+        return ResponseEntity.status(HttpStatus.ACCEPTED)
+            .body(sessionService.reanalyzeSession(currentUser.id(), id));
     }
 }
