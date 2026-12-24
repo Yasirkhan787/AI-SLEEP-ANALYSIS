@@ -24,5 +24,27 @@ services:
       retries: 20
       start_period: 15s
 
+  dbgate:
+    image: dbgate/dbgate:latest
+    container_name: sleep-analysis-dbgate
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      CONNECTIONS: sleep_mysql
+      LABEL_sleep_mysql: Sleep Analysis (MySQL)
+      SERVER_sleep_mysql: mysql
+      PORT_sleep_mysql: "3306"
+      USER_sleep_mysql: ${MYSQL_USER:?MYSQL_USER must be set in .env}
+      PASSWORD_sleep_mysql: ${MYSQL_PASSWORD:?MYSQL_PASSWORD must be set in .env}
+      DATABASE_sleep_mysql: ${MYSQL_DATABASE:?MYSQL_DATABASE must be set in .env}
+      ENGINE_sleep_mysql: mysql@dbgate-plugin-mysql
+    ports:
+      - "127.0.0.1:3001:3000"
+    volumes:
+      - dbgate_data:/root/.dbgate
+
 volumes:
   mysql_data:
+  dbgate_data:
